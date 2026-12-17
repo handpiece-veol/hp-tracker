@@ -8,7 +8,15 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="HP Tracker">
-<link rel="manifest" href="manifest.webmanifest">
+<script>
+  // iPhone/iPad get no manifest: otherwise "Add to Home Screen" saves the manifest's plain start page
+  // and the Home Screen app opens without the tracker link. Without it, the icon saves this page's own
+  // address, which carries the link (?t=...). The apple-* tags above still give the icon, name and full screen.
+  (function () {
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (!ios) { var l = document.createElement("link"); l.rel = "manifest"; l.href = "manifest.webmanifest"; document.head.appendChild(l); }
+  })();
+</script>
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
@@ -56,8 +64,8 @@
 <form class="screen" id="setup" hidden>
   <img src="icon-192.png" alt="">
   <h1>HP Tracker</h1>
-  <p>Open the install link you were sent, or paste the tracker link here. You only need to do this once on each phone.</p>
-  <input id="link" type="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" aria-label="Tracker link">
+  <p>Paste the install link you were sent (or the tracker link) here. You only need to do this once on each phone.</p>
+  <input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the install link" aria-label="Install link or tracker link">
   <div class="err" id="err" role="alert"></div>
   <button type="submit">Open tracker</button>
 </form>
@@ -109,9 +117,14 @@
     set: function (v) { try { localStorage.setItem(KEY, v); } catch (e) {} },
     del: function () { try { localStorage.removeItem(KEY); } catch (e) {} }
   };
+  // Accepts the tracker link (.../macros/s/<id>/exec), the install link (...#t=<id>),
+  // the Home Screen address (...?t=<id>) or the bare id, pasted with or without spaces.
   function idFrom(text) {
-    text = String(text || "").trim();
-    var m = text.match(/\/macros\/s\/([A-Za-z0-9_-]+)\/(exec|dev)/);
+    text = String(text || "").replace(/\s+/g, "");
+    try { text = decodeURIComponent(text); } catch (e) {}
+    var m = text.match(/\/macros\/s\/([A-Za-z0-9_-]+)\/(exec|dev)/) ||
+            text.match(/[?#&]t=([A-Za-z0-9_-]+)/) ||
+            text.match(/(AKfyc[A-Za-z0-9_-]{20,200})/);
     var id = m ? m[1] : text;
     return ID_RE.test(id) ? id : "";
   }
@@ -137,12 +150,9 @@
   if (isIOS && !installed) {
     // On iPhone, a Home Screen app doesn't share saved data with Safari. So keep the tracker link
     // in the address: "Add to Home Screen" saves this address, and the icon then opens straight
-    // into the tracker. The manifest is set aside so Safari uses this address, not its start_url;
-    // the apple-* tags in <head> still give the icon, the name and full-screen mode.
+    // into the tracker (no manifest is given to iPhones; see <head>).
     var saved = hash === "reset" ? "" : store.get();
     history.replaceState(null, "", location.pathname + (saved ? "?t=" + encodeURIComponent(saved) : ""));
-    var mf = document.querySelector('link[rel="manifest"]');
-    if (mf && saved) mf.parentNode.removeChild(mf);
   } else if (hash || (hash === "reset" && qm)) {
     history.replaceState(null, "", location.pathname + (hash === "reset" ? "" : location.search));
   }
@@ -173,7 +183,7 @@
   $("setup").addEventListener("submit", function (e) {
     e.preventDefault();
     var id = idFrom($("link").value);
-    if (!id) { $("err").textContent = "That doesn't look like the tracker link. It starts with https://script.google.com/macros/s/ and ends with /exec."; return; }
+    if (!id) { $("err").textContent = "That doesn't look like the right link. Paste the whole install link you were sent."; return; }
     store.set(id);
     if (deferred && !installed) show("install"); else openTracker();
   });
