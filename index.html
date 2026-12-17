@@ -27,6 +27,12 @@
   .spin{width:36px;height:36px;border:4px solid #333;border-top-color:#b8f5d0;border-radius:50%;animation:s 1s linear infinite}
   @keyframes s{to{transform:rotate(360deg)}}
   [hidden]{display:none!important}
+  ol.steps{list-style:none;margin:0;padding:0;width:min(100%,24em);text-align:left;display:flex;flex-direction:column;gap:10px}
+  ol.steps li{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;background:#1c1c1b;border:1px solid #2c2c2a}
+  ol.steps .n{flex:none;width:28px;height:28px;border-radius:50%;background:#b8f5d0;color:#0b4a2a;font-weight:700;display:flex;align-items:center;justify-content:center}
+  ol.steps svg{flex:none;width:30px;height:30px;color:#0a84ff}
+  ol.steps b{color:#fff}
+  .note{font-size:14px;color:#9a9a96}
 </style>
 </head>
 <body>
@@ -65,6 +71,26 @@
   <button type="button" class="ghost" id="skip">Not now – open the tracker</button>
 </div>
 
+<!-- iPhone and iPad: websites can't show an install button there, so show the Share steps instead -->
+<div class="screen" id="ios" hidden>
+  <img src="icon-192.png" alt="">
+  <h1>Add HP Tracker to your Home Screen</h1>
+  <p>It gets its own icon and opens full screen. You only do this once.</p>
+  <ol class="steps">
+    <li><span class="n">1</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1h-2"/><path d="M12 15V3"/><path d="M8.5 6.5 12 3l3.5 3.5"/></svg>
+      <span>Tap the <b>Share</b> button. In Safari it's in the bar at the bottom. In Chrome it's at the top right.</span></li>
+    <li><span class="n">2</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg>
+      <span>Scroll down the list and tap <b>Add to Home Screen</b>.</span></li>
+    <li><span class="n">3</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"/></svg>
+      <span>Tap <b>Add</b>, then open <b>HP Tracker</b> from your Home Screen.</span></li>
+  </ol>
+  <p class="note">Don't see "Add to Home Screen"? Open this link in Safari and try again.</p>
+  <button type="button" class="ghost" id="iosSkip">Not now – open the tracker here</button>
+</div>
+
 <iframe id="app" title="Handpiece Production Tracker" allow="clipboard-write"></iframe>
 
 <script>
@@ -76,7 +102,7 @@
   var ID_RE = /^AKfyc[A-Za-z0-9_-]{20,200}$/;
   var $ = function (id) { return document.getElementById(id); };
   var show = function (id) {
-    ["loading", "offline", "setup", "install"].forEach(function (s) { $(s).hidden = s !== id; });
+    ["loading", "offline", "setup", "install", "ios"].forEach(function (s) { $(s).hidden = s !== id; });
   };
   var store = {
     get: function () { try { return localStorage.getItem(KEY) || ""; } catch (e) { return ""; } },
@@ -96,13 +122,34 @@
   var tm = hash.match(/(?:^|&)t=([^&]+)/);
   var fromHash = "";
   try { fromHash = tm ? idFrom(decodeURIComponent(tm[1])) : ""; } catch (e) {}
+  // "?t=<id>" is how an iPhone Home Screen icon carries the link (see below).
+  var qm = location.search.match(/[?&]t=([^&]+)/);
+  var fromQuery = "";
+  try { fromQuery = qm && hash !== "reset" ? idFrom(decodeURIComponent(qm[1])) : ""; } catch (e) {}
+  if (fromQuery) store.set(fromQuery);
   if (fromHash) store.set(fromHash);
-  if (hash) history.replaceState(null, "", location.pathname + location.search);
+  var fromLink = fromHash || fromQuery;
+
+  var installed = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+              (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  if (isIOS && !installed) {
+    // On iPhone, a Home Screen app doesn't share saved data with Safari. So keep the tracker link
+    // in the address: "Add to Home Screen" saves this address, and the icon then opens straight
+    // into the tracker. The manifest is set aside so Safari uses this address, not its start_url;
+    // the apple-* tags in <head> still give the icon, the name and full-screen mode.
+    var saved = hash === "reset" ? "" : store.get();
+    history.replaceState(null, "", location.pathname + (saved ? "?t=" + encodeURIComponent(saved) : ""));
+    var mf = document.querySelector('link[rel="manifest"]');
+    if (mf && saved) mf.parentNode.removeChild(mf);
+  } else if (hash || (hash === "reset" && qm)) {
+    history.replaceState(null, "", location.pathname + (hash === "reset" ? "" : location.search));
+  }
   // A new install or reset link opened while the app is already open: start over with it.
   window.addEventListener("hashchange", function () { location.reload(); });
 
   var deferred = null;
-  var installed = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   window.addEventListener("beforeinstallprompt", function (e) {
     e.preventDefault();
     deferred = e;
@@ -117,7 +164,7 @@
     show("loading");
     var f = $("app");
     f.onload = function () {
-      ["loading", "offline", "setup", "install"].forEach(function (s) { $(s).hidden = true; });
+      ["loading", "offline", "setup", "install", "ios"].forEach(function (s) { $(s).hidden = true; });
       f.style.display = "block";
     };
     f.src = "https://script.google.com/macros/s/" + id + "/exec";
@@ -136,13 +183,16 @@
     deferred.userChoice.then(function () { deferred = null; openTracker(); });
   });
   $("skip").addEventListener("click", openTracker);
+  $("iosSkip").addEventListener("click", openTracker);
   $("retry").addEventListener("click", openTracker);
   window.addEventListener("online", function () { if (!$("offline").hidden) openTracker(); });
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
 
-  // On the install link, wait briefly so Chrome can offer "Install app" first.
-  if (fromHash && !installed) {
+  if (isIOS && !installed && fromLink && store.get()) {
+    show("ios"); // install link opened on an iPhone or iPad: show the Share steps
+  } else if (fromHash && !installed) {
+    // On the install link, wait briefly so Chrome can offer "Install app" first.
     show("loading");
     setTimeout(function () { if ($("install").hidden) openTracker(); }, 1500);
   } else {
